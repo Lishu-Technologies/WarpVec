@@ -1,0 +1,33 @@
+{
+  "title": "WarpVec v2.0: Zero-Codebook, Training-Free Encrypted GPU Vector Retrieval Engine",
+  "description": "Zero-codebook (0 B LUT), training-free CUDA bit-plane vector retrieval engine with involutory F2-Chirp orthogonal transforms and native tenant-keyed encrypted cloud RAG.",
+  "upload_type": "software",
+  "license": "agpl-3.0-only",
+  "creators": [
+    {
+      "name": "Li, Shu",
+      "affiliation": "Lishu Technologies"
+    }
+  ],
+  "keywords": [
+    "vector search",
+    "encrypted RAG",
+    "zero-LUT",
+    "CUDA",
+    "bit-plane popcount",
+    "F2-Chirp",
+    "ANN"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/Lishu-Technologies/WarpVec",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://github.lishudijun.com/",
+      "relation": "isDocumentedBy",
+      "scheme": "url"
+    }
+  ]
+}

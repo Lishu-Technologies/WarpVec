@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+title: "WarpVec v2.0: Zero-Codebook, Training-Free Encrypted GPU Vector Retrieval Engine"
+message: "If you use WarpVec in your research, benchmarks, or production systems, please cite this software."
+type: software
+version: "2.0.0"
+date-released: "2026-12-14"
+license: "AGPL-3.0"
+repository-code: "https://github.com/Lishu-Technologies/WarpVec"
+url: "https://github.lishudijun.com/"
+authors:
+  - family-names: "Li"
+    given-names: "Shu"
+    affiliation: "Lishu Technologies"
+    email: "contact@lishudijun.com"
+keywords:
+  - "vector search"
+  - "encrypted RAG"
+  - "zero-LUT"
+  - "CUDA bit-plane"
+  - "F2-Chirp"
+  - "approximate nearest neighbor"
+abstract: >-
+  WarpVec v2.0 is a zero-codebook (0 B LUT), training-free GPU vector search engine built on
+  involutory F2-Chirp orthogonal transforms, streaming cone-mean centering, and native CUDA
+  bit-plane popcount kernels. It achieves 92.89% Float-NN5@10 on real 100K CLIP embeddings
+  at 1.021 bits/dim effective bandwidth, scans 1,000,000 vectors in 0.288 ms using 64 MiB GPU
+  memory, and provides native tenant-keyed encrypted cloud RAG with 0.00% wrong-key recall.
