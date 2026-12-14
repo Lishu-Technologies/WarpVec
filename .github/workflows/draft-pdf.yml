@@ -1,0 +1,24 @@
+name: Draft JOSS PDF
+
+on:
+  push:
+    paths:
+      - 'paper/**'
+  workflow_dispatch:
+
+jobs:
+  build-pdf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build JOSS paper PDF
+        uses: openjournals/inara@v0.1.3
+        with:
+          paper-path: paper/paper.md
+          journal: joss
+          output-formats: pdf
+      - name: Upload compiled PDF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: joss-paper-pdf
+          path: paper/paper.pdf
