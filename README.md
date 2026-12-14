@@ -7,6 +7,7 @@
 *Drop `100K–1B` Embedding Memory by **`32×`** (`64 B/vec` L1 GPU scan) · **`92.89%`** Float-NN5@10 Recall (`+25.6%` over 64B OPQ/PQ, `+17.5%` over 128B OPQ/PQ) · **`0.288 ms`** on **1,000,000 Vectors** (RTX 3060 12 GB) · **Zero-Latency Encrypted Cloud RAG** (`0.00%` Wrong-Key Leak)*
 
 [![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](COMMERCIAL_LICENSE.md)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173750.svg)](https://doi.org/10.5281/zenodo.25173750)
 [![CUDA](https://img.shields.io/badge/CUDA-0--LUT_POPCNT-76B900.svg)](#quick-start)
 [![Codebook](https://img.shields.io/badge/Codebook-0_Bytes_%2F_0s_Train-brightgreen.svg)](#why-warpvec-20)
 [![1M Latency](https://img.shields.io/badge/1M_Vectors-0.288_ms-orange.svg)](#verified-benchmarks-single-rtx-3060-12-gb)
