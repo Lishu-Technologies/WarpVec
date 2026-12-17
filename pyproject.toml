@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warpvec"
-version = "2.1.0"
-description = "WarpVec v2.1: Zero-Training, Zero-Codebook, 0-LUT Bit-Op RaBitQ-Style Progressive Vector Engine (CUDA & AMD ROCm/HIP)"
+version = "2.2.0"
+description = "WarpVec v2.2: Zero-Codebook, 0-LUT Hardware Bit-Op RaBitQ-Style GPU Vector Engine with REST API, Persistence & Plugin ABI"
 readme = "README.md"
 license = {text = "AGPL-3.0-or-later OR Commercial"}
 requires-python = ">=3.10"
@@ -20,6 +20,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff==0.6.9"]
+
+[project.scripts]
+warpvec = "warpvec.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Lishu-Technologies/WarpVec"

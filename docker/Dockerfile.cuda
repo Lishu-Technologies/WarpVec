@@ -1,0 +1,22 @@
+# WarpVec v2.2 NVIDIA CUDA REST Vector Server Container
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-pip python3-dev git build-essential && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/warpvec
+COPY . /opt/warpvec
+
+RUN pip3 install --no-cache-dir --break-system-packages torch>=2.5 numpy>=1.24 && \
+    pip3 install --no-cache-dir --break-system-packages --no-build-isolation -e .
+
+ARG CUDA_ARCH="sm_86"
+RUN CUDA_ARCH="$CUDA_ARCH" bash csrc/build.sh
+
+EXPOSE 8090
+ENTRYPOINT ["warpvec"]
+CMD ["serve", "--host", "0.0.0.0", "--port", "8090", "--data-dir", "/data"]

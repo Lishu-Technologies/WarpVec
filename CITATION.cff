@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "WarpVec v2.1: Zero-Codebook, 0-LUT Hardware Bit-Op RaBitQ-Style GPU Vector Engine (CUDA & ROCm/HIP)"
 message: "If you use WarpVec in your research or engineering, please cite this software."
 type: software
-version: "2.1.0"
+version: "2.2.0"
 date-released: "2026-12-17"
 license: "AGPL-3.0-or-later"
 repository-code: "https://github.com/Lishu-Technologies/WarpVec"

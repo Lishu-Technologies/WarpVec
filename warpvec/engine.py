@@ -19,6 +19,7 @@ from __future__ import annotations
 import ctypes
 from dataclasses import dataclass
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -477,3 +478,102 @@ class WarpVecIndex:
             final_vals.cpu().numpy(),
             {"effective_bits_per_dim": round(eff_bpd, 5), "refetch_frac": round(refetch_frac, 4)},
         )
+
+    def _export_packed_words(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return portable CPU int32 packed tensors (bp1 [N,W], q2 [N,2W], q4 [N,4W])."""
+        if self.bp1 is not None and self.q2 is not None and self.q4 is not None:
+            return self.bp1.cpu(), self.q2.cpu(), self.q4.cpu()
+        assert self._ref_sign1 is not None and self._ref_q2_idx is not None and self._ref_q4_idx is not None
+        n = self.n_vecs
+        # Pack sign1 (+1/-1) -> bp1 [N, n_words] uint32 bitmasks
+        bits1 = (self._ref_sign1.cpu() > 0.0).to(torch.int64).reshape(n, self.n_words, 32)
+        shifts1 = torch.arange(32, dtype=torch.int64)
+        bp1 = (bits1 << shifts1).sum(dim=-1).to(torch.int32)
+        # Pack q2 (0..3, 16 per u32) -> q2 [N, 2*n_words]
+        c2 = self._ref_q2_idx.cpu().to(torch.int64).reshape(n, 2 * self.n_words, 16)
+        shifts2 = torch.arange(16, dtype=torch.int64) * 2
+        q2 = (c2 << shifts2).sum(dim=-1).to(torch.int32)
+        # Pack q4 (0..15, 8 per u32) -> q4 [N, 4*n_words]
+        c4 = self._ref_q4_idx.cpu().to(torch.int64).reshape(n, 4 * self.n_words, 8)
+        shifts4 = torch.arange(8, dtype=torch.int64) * 4
+        q4 = (c4 << shifts4).sum(dim=-1).to(torch.int32)
+        return bp1.contiguous(), q2.contiguous(), q4.contiguous()
+
+    def _unpack_words_to_ref(self, bp1: torch.Tensor, q2: torch.Tensor, q4: torch.Tensor) -> None:
+        """Unpack portable int32 packed words into pure-PyTorch reference buffers on `self.device`."""
+        n = self.n_vecs
+        bp1_u = bp1.to(dtype=torch.int64) & 0xFFFFFFFF
+        shifts1 = torch.arange(32, dtype=torch.int64)
+        bits1 = ((bp1_u.unsqueeze(-1) >> shifts1) & 1).reshape(n, self.dim)
+        self._ref_sign1 = torch.where(bits1 != 0, 1.0, -1.0).to(device=self.device, dtype=torch.float32)
+
+        q2_u = q2.to(dtype=torch.int64) & 0xFFFFFFFF
+        shifts2 = torch.arange(16, dtype=torch.int64) * 2
+        self._ref_q2_idx = ((q2_u.unsqueeze(-1) >> shifts2) & 3).reshape(n, self.dim).to(device=self.device, dtype=torch.uint8)
+
+        q4_u = q4.to(dtype=torch.int64) & 0xFFFFFFFF
+        shifts4 = torch.arange(8, dtype=torch.int64) * 4
+        self._ref_q4_idx = ((q4_u.unsqueeze(-1) >> shifts4) & 15).reshape(n, self.dim).to(device=self.device, dtype=torch.uint8)
+
+    def save(self, directory: str | Path) -> Path:
+        """Persist a built index (portable packed bit-planes + metadata) to `directory`."""
+        assert self.meta is not None and self.mu_raw is not None and self.mu_rot is not None
+        out = Path(directory)
+        out.mkdir(parents=True, exist_ok=True)
+        bp1, q2, q4 = self._export_packed_words()
+        manifest = {
+            "format": "warpvec_v2.2",
+            "orig_dim": self.orig_dim,
+            "dim": self.dim,
+            "n_vecs": self.n_vecs,
+            "center_cone": self.center_cone,
+            "rotation_mode": self.rotation_mode,
+            "vault_name": self.vault.name,
+        }
+        (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        torch.save(
+            {
+                "bp1": bp1,
+                "q2": q2,
+                "q4": q4,
+                "meta": self.meta.cpu(),
+                "mu_raw": self.mu_raw.cpu(),
+                "mu_rot": self.mu_rot.cpu(),
+            },
+            out / "index_tensors.pt",
+        )
+        return out
+
+    @classmethod
+    def load(
+        cls,
+        directory: str | Path,
+        *,
+        device: str | torch.device = "auto",
+        vault: WarpVecVaultKey | None = None,
+    ) -> "WarpVecIndex":
+        """Reload a persisted WarpVec index onto GPU (native 0-LUT) or CPU seamlessly."""
+        in_dir = Path(directory)
+        manifest = json.loads((in_dir / "manifest.json").read_text(encoding="utf-8"))
+        dev_str = str(device)
+        if dev_str == "auto":
+            dev_str = "cuda" if torch.cuda.is_available() else "cpu"
+        idx = cls(
+            dim=int(manifest["orig_dim"]),
+            vault=vault,
+            device=dev_str,
+            center_cone=bool(manifest["center_cone"]),
+            rotation_mode=str(manifest.get("rotation_mode", "rand_h128")),
+        )
+        blobs = torch.load(in_dir / "index_tensors.pt", map_location="cpu", weights_only=True)
+        idx.n_vecs = int(manifest["n_vecs"])
+        idx.meta = blobs["meta"].to(device=idx.device, dtype=torch.float32).contiguous()
+        idx.mu_raw = blobs["mu_raw"].to(device=idx.device, dtype=torch.float32).contiguous()
+        idx.mu_rot = blobs["mu_rot"].to(device=idx.device, dtype=torch.float32).contiguous()
+        if idx.use_native_lib and idx.lib is not None:
+            idx.bp1 = blobs["bp1"].to(device=idx.device, dtype=torch.int32).contiguous()
+            idx.q2 = blobs["q2"].to(device=idx.device, dtype=torch.int32).contiguous()
+            idx.q4 = blobs["q4"].to(device=idx.device, dtype=torch.int32).contiguous()
+        else:
+            idx._unpack_words_to_ref(blobs["bp1"], blobs["q2"], blobs["q4"])
+        return idx

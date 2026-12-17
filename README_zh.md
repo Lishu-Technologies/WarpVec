@@ -9,12 +9,12 @@
 ### 单遍 Rand-Sign H_128 全维正交白化 · 原生支持 NVIDIA CUDA 与 AMD ROCm / 海光 HIP
 
 [![CI](https://github.com/Lishu-Technologies/WarpVec/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishu-Technologies/WarpVec/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.1.0-10b981.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v2.2.0-10b981.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-AGPL_3.0_%2F_Commercial-2563eb.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173750.svg)](https://doi.org/10.5281/zenodo.25173750)
 [![姊妹项目](https://img.shields.io/badge/生态联动-WarpBit_v0.7-0ea5e9.svg)](https://github.com/Lishu-Technologies/WarpBit)
 
-[快速开始](#快速开始) · [v2.1 实测对比](#rtx-3060-12-gb-实机实测数据) · [密钥投影混淆边界](#密钥化正交投影-rag与安全边界) · [原始 JSON](results/README.md) · [English](README.md)
+[快速开始](#快速开始) · [HTTP REST 与平台集成](docs/INTEGRATIONS.md) · [v2.1 实测对比](#rtx-3060-12-gb-实机实测数据) · [密钥投影混淆边界](#密钥化正交投影-rag与安全边界) · [原始 JSON](results/README.md) · [English](README.md)
 
 </div>
 
@@ -45,10 +45,15 @@ pip install --no-build-isolation -e .
 bash csrc/build.sh
 # bash csrc/build_hip.sh
 
-# 运行全套 CPU + GPU 单测与 v2.1 RTX 3060 实测脚本
+# 启动零依赖 HTTP REST 向量服务（跨语言 / Dify / FastGPT / n8n 直接调用）
+warpvec serve --host 0.0.0.0 --port 8090 --data-dir ./warpvec_data
+
+# 运行全套 CPU + GPU 单测与 RTX 3060 实测脚本
 pytest -v tests/
 python examples/bench_v21_rtx3060.py
 ```
+
+完整持久化（`save`/`load`）、HTTP REST 协议、RAG `WarpVecStore` 适配器、Docker 镜像及 `warpvec.backends` 硬件插件协议见 **[`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md)**。
 
 ---
 

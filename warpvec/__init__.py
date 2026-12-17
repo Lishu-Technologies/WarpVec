@@ -1,6 +1,18 @@
-"""WarpVec v2.1 Open Core — Zero-Codebook, 0-LUT Hardware Bit-Op RaBitQ-Style GPU Vector Engine."""
+"""WarpVec v2.2 Open Core — Zero-Codebook, 0-LUT Hardware Bit-Op RaBitQ-Style GPU Vector Engine."""
 
+__version__ = "2.2.0"
+
+from warpvec import backends
 from warpvec.engine import WarpVecIndex, WarpVecVaultKey
+from warpvec.integrations import RetrievedDocument, WarpVecStore
+from warpvec.server import WarpVecHTTPClient
 
-__version__ = "2.1.0"
-__all__ = ["WarpVecIndex", "WarpVecVaultKey", "__version__"]
+__all__ = [
+    "RetrievedDocument",
+    "WarpVecHTTPClient",
+    "WarpVecIndex",
+    "WarpVecStore",
+    "WarpVecVaultKey",
+    "__version__",
+    "backends",
+]

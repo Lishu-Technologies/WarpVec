@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.2.0] - 2026-12-17
+
+### Added
+- **Portable Disk Persistence** (`WarpVecIndex.save()` / `WarpVecIndex.load()`): Saves packed bit-plane tensors + `manifest.json` with safe `weights_only=True` reload and seamless CPU ↔ GPU cross-device unpacking.
+- **Zero-Dependency HTTP REST Micro-Server & CLI** (`warpvec/server.py`, `warpvec/cli.py`): `warpvec serve`, `warpvec doctor`, `warpvec backends`, `warpvec build` plus `WarpVecHTTPClient` for Go / Java / Node.js / Dify / FastGPT / n8n integrations.
+- **Framework-Agnostic RAG Store Adapter** (`warpvec/integrations.py`): `WarpVecStore` (`add_texts`, `similarity_search`, `save_local`, `load_local`).
+- **Third-Party Hardware Backend Plugin ABI** (`warpvec/backends.py`): `[project.entry-points."warpvec.backends"]` auto-discovery and `WARPVEC_BACKEND` override.
+- **Docker & Ecosystem Docs**: `docker/Dockerfile.cuda`, `docs/INTEGRATIONS.md`, and end-to-end persistence/HTTP/plugin tests (`tests/test_server_and_persistence.py`).
+
 ## [2.1.0] - 2026-12-17
 
 ### Added

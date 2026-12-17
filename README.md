@@ -9,12 +9,12 @@
 ### with single-pass Rand-Sign H_128 rotation for CUDA & AMD ROCm/HIP
 
 [![CI](https://github.com/Lishu-Technologies/WarpVec/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishu-Technologies/WarpVec/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.1.0-10b981.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v2.2.0-10b981.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-AGPL_3.0_%2F_Commercial-2563eb.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173750.svg)](https://doi.org/10.5281/zenodo.25173750)
 [![Sister Project](https://img.shields.io/badge/ecosystem-WarpBit_v0.7-0ea5e9.svg)](https://github.com/Lishu-Technologies/WarpBit)
 
-[Quick Start](#quick-start) · [v2.1 Benchmarks](#verified-benchmarks-rtx-3060-12-gb) · [Keyed-Projection RAG](#keyed-projection-cloud-rag-scope--boundaries) · [Raw JSON](results/README.md) · [中文](README_zh.md)
+[Quick Start](#quick-start) · [REST API & Integrations](docs/INTEGRATIONS.md) · [v2.1 Benchmarks](#verified-benchmarks-rtx-3060-12-gb) · [Keyed-Projection RAG](#keyed-projection-cloud-rag-scope--boundaries) · [Raw JSON](results/README.md) · [中文](README_zh.md)
 
 </div>
 
@@ -45,7 +45,10 @@ pip install --no-build-isolation -e .
 bash csrc/build.sh      # NVIDIA CUDA -> warpvec/lib/libwarpvec_f2.so
 # bash csrc/build_hip.sh  # AMD RDNA 3/4, CDNA, or Hygon DCU HIP
 
-# Verify CPU + GPU unit tests & reproduce v2.1 RTX 3060 benchmark
+# Launch zero-dependency HTTP REST vector server (for Go/Java/Node/Dify/n8n/FastGPT)
+warpvec serve --host 0.0.0.0 --port 8090 --data-dir ./warpvec_data
+
+# Verify CPU + GPU unit tests & reproduce RTX 3060 benchmark
 pytest -v tests/
 python examples/bench_v21_rtx3060.py
 ```
@@ -56,9 +59,13 @@ from warpvec import WarpVecIndex, WarpVecVaultKey
 vault = WarpVecVaultKey.from_passphrase("tenant-384b-projection-key")
 index = WarpVecIndex(dim=1536, vault=vault, rotation_mode="rand_h128")  # auto-pads to multiple of 128
 
-index.build(embeddings)  # 0 s training, 0 B codebook
-ids, scores, meta = index.search(queries, top_k=10, rerank_bits=4, rerank_cand_k=256)
+index.build(embeddings)           # 0 s training, 0 B codebook
+index.save("./my_index")          # portable cross-device persistence (CPU <-> GPU)
+reloaded = WarpVecIndex.load("./my_index", device="auto", vault=vault)
+ids, scores, meta = reloaded.search(queries, top_k=10, rerank_bits=4, rerank_cand_k=256)
 ```
+
+See **[`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md)** for REST `curl`/client examples, drop-in RAG `WarpVecStore`, Docker (`docker/Dockerfile.cuda`), and the `warpvec.backends` third-party hardware plugin ABI.
 
 ---
 
