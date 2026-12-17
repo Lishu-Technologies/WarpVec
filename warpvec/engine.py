@@ -1,7 +1,17 @@
-"""WarpVec 2.0 Open Core — Zero-Training, Zero-Codebook, 0-LUT Bit-Op & Encrypted Progressive Vector Engine.
+"""WarpVec v2.1 Open Core — Zero-Training, Zero-Codebook, 0-LUT Bit-Op RaBitQ-Style Progressive Vector Engine.
 
-Licensed under GNU AGPL-3.0 (Community / Research) or Commercial License (see COMMERCIAL_LICENSE.md).
-Built on WarpBit v0.6 Mod-01 F2-Chirp (R^T = R, R^2 = I) + 384-Byte Native64 Gauge Key Vault.
+Licensed under GNU AGPL-3.0-or-later (Community / Research) or Commercial License (see COMMERCIAL_LICENSE.md).
+
+v2.1 Highlights:
+  - Single-pass keyed Rand-Sign H_128 orthogonal whitening (`rotation_mode="rand_h128"`, default):
+    128/128 full-support dispersion per block (max entry 1/sqrt(128) = 0.0884 vs 0.125 in v2.0 F2-Chirp)
+    and 3x fewer FWHT-128 butterfly passes than v2.0 F2-Chirp.
+  - Full backward compatibility with `rotation_mode="f2_chirp"`.
+  - Single-source CUDA + AMD ROCm/HIP + Hygon DCU C++ kernel (`csrc/warpvec_compat.h`).
+  - Pure-PyTorch CPU/GPU reference fallback so unit tests run identically without compiled binaries.
+  - Keyed-projection cloud RAG obfuscation (`WarpVecVaultKey`): preserves inner products for key holders
+    while randomizing unauthorized probes (note: deterministic orthogonal projection obfuscation,
+    NOT IND-CPA cryptographic encryption).
 """
 
 from __future__ import annotations
@@ -9,6 +19,7 @@ from __future__ import annotations
 import ctypes
 from dataclasses import dataclass
 import hashlib
+import math
 import os
 from pathlib import Path
 import time
@@ -18,9 +29,10 @@ import torch
 import torch.nn.functional as F
 
 _LIB = None
+_LLOYD2 = (-1.5104, -0.4528, 0.4528, 1.5104)
 
 
-def _get_lib() -> ctypes.CDLL:
+def _get_lib(required: bool = True) -> ctypes.CDLL | None:
     global _LIB
     if _LIB is None:
         env_p = os.environ.get("WARPVEC_LIB_PATH", "").strip()
@@ -32,14 +44,21 @@ def _get_lib() -> ctypes.CDLL:
         ]
         so_path = next((c for c in cands if c.exists()), cands[0])
         if not so_path.exists():
+            if not required:
+                return None
             raise FileNotFoundError(
-                f"libwarpvec_f2.so not found in {[str(c) for c in cands]}. Run `bash csrc/build.sh` first."
+                f"libwarpvec_f2.so not found in {[str(c) for c in cands]}. "
+                "Run `bash csrc/build.sh` (NVIDIA CUDA) or `bash csrc/build_hip.sh` (AMD ROCm / Hygon DCU) first."
             )
         lib = ctypes.CDLL(str(so_path))
         lib.warpvec_set_vault_keys.argtypes = [ctypes.c_uint32] * 4
         lib.launch_warpvec_keyed_rotate.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p
         ]
+        if hasattr(lib, "launch_warpvec_keyed_rotate_randh128"):
+            lib.launch_warpvec_keyed_rotate_randh128.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p
+            ]
         lib.launch_warpvec_encode_all.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
@@ -61,7 +80,11 @@ def _get_lib() -> ctypes.CDLL:
 
 @dataclass(frozen=True)
 class WarpVecVaultKey:
-    """384-Byte Native64-compatible key deriving 4 subkeys for F2-Chirp(VaultKey) encrypted search."""
+    """384-Byte SHAKE-256 key deriving 4 subkeys for deterministic keyed orthogonal projection obfuscation.
+
+    Note: Keyed orthogonal rotation preserves pairwise inner products (<R x_i, R x_j> == <x_i, x_j>)
+    and is intended as keyed projection obfuscation / tenant separation, not IND-CPA encryption.
+    """
 
     name: str
     k0: int
@@ -76,15 +99,115 @@ class WarpVecVaultKey:
         return cls(name=name, k0=int(words[0]) | 1, k1=int(words[17]), k2=int(words[41]), k3=int(words[79]))
 
     def bind_gpu(self) -> None:
-        _get_lib().warpvec_set_vault_keys(self.k0, self.k1, self.k2, self.k3)
+        lib = _get_lib(required=True)
+        assert lib is not None
+        lib.warpvec_set_vault_keys(self.k0, self.k1, self.k2, self.k3)
+
+    def sign_vector(self, dim: int, salt: int, device: torch.device) -> torch.Tensor:
+        """Exact bit-for-bit Python/NumPy match to CUDA `wv_key_sign(idx, salt)`."""
+        idx = np.arange(dim, dtype=np.uint32)
+        k0 = np.uint32(self.k0)
+        k1 = np.uint32(self.k1)
+        k2 = np.uint32(self.k2)
+        k3 = np.uint32(self.k3)
+        s = np.uint32(salt)
+        with np.errstate(over="ignore"):
+            h = (((idx ^ s) ^ k2) * k0 + k1) ^ k3
+            h ^= h >> np.uint32(16)
+            h = h * (k0 | np.uint32(1))
+        signs = np.where((h & np.uint32(0x80000000)) != 0, -1.0, 1.0).astype(np.float32)
+        return torch.from_numpy(signs).to(device=device)
 
 
 def _pad_dim(d: int) -> int:
     return ((d + 127) // 128) * 128
 
 
+def _fwht128_torch(x: torch.Tensor) -> torch.Tensor:
+    """Exact unnormalized 128-point Sylvester FWHT on last dimension [..., 128]."""
+    orig_shape = x.shape
+    h = x.reshape(-1, 128)
+    step = 1
+    while step < 128:
+        h = h.reshape(-1, 128 // (2 * step), 2, step)
+        a = h[:, :, 0, :]
+        b = h[:, :, 1, :]
+        h = torch.stack((a + b, a - b), dim=2).reshape(-1, 128)
+        step <<= 1
+    return h.reshape(orig_shape)
+
+
+def _f2_chirp_sign128_torch(device: torch.device) -> torch.Tensor:
+    idx = torch.arange(128, device=device, dtype=torch.int64)
+    q = (
+        ((idx >> 0) & 1) & ((idx >> 1) & 1)
+        ^ (((idx >> 2) & 1) & ((idx >> 3) & 1))
+        ^ (((idx >> 4) & 1) & ((idx >> 5) & 1))
+        ^ ((idx >> 6) & 1)
+    )
+    return torch.where(q != 0, -1.0, 1.0).to(torch.float32)
+
+
+def _f2_chirp128_torch(x: torch.Tensor) -> torch.Tensor:
+    sgn = _f2_chirp_sign128_torch(x.device)
+    y = _fwht128_torch(x) * sgn
+    return _fwht128_torch(y) * (1.0 / 128.0)
+
+
+def _cross_block_butterfly_torch(x: torch.Tensor) -> torch.Tensor:
+    """Exact match to CUDA cross-block Hadamard butterfly on [N, n_blk, 128]."""
+    n_blk = x.size(1)
+    if n_blk <= 1:
+        return x
+    inv_sqrt2 = 1.0 / math.sqrt(2.0)
+    y = x.clone()
+    stride = 1
+    while stride < n_blk:
+        for b0 in range(0, n_blk, stride << 1):
+            if b0 + stride < n_blk:
+                for j in range(stride):
+                    if b0 + j + stride < n_blk:
+                        a = y[:, b0 + j, :].clone()
+                        c = y[:, b0 + j + stride, :].clone()
+                        y[:, b0 + j, :] = (a + c) * inv_sqrt2
+                        y[:, b0 + j + stride, :] = (a - c) * inv_sqrt2
+        stride <<= 1
+    return y
+
+
+def _rotate_torch_reference(t: torch.Tensor, vault: WarpVecVaultKey, rotation_mode: str) -> torch.Tensor:
+    """Bit-accurate PyTorch reference for both `rand_h128` (v2.1) and `f2_chirp` (v2.0)."""
+    n, dim = t.shape
+    n_blk = dim // 128
+    inv_sqrt128 = 1.0 / math.sqrt(128.0)
+    s1 = vault.sign_vector(dim, 0x11111111, t.device).reshape(1, n_blk, 128)
+
+    if rotation_mode == "rand_h128":
+        xb = t.reshape(n, n_blk, 128)
+        y = _fwht128_torch(xb * s1) * inv_sqrt128
+        if n_blk == 1:
+            return y.reshape(n, dim)
+        y = _cross_block_butterfly_torch(y)
+        s3 = vault.sign_vector(dim, 0x33333333, t.device).reshape(1, n_blk, 128)
+        y = _fwht128_torch(y * s3) * inv_sqrt128
+        return y.reshape(n, dim)
+
+    if rotation_mode == "f2_chirp":
+        s2 = vault.sign_vector(dim, 0x22222222, t.device).reshape(1, n_blk, 128)
+        xb = t.reshape(n, n_blk, 128)
+        y = _f2_chirp128_torch(_f2_chirp128_torch(xb * s1) * s2)
+        if n_blk == 1:
+            return y.reshape(n, dim)
+        y = _cross_block_butterfly_torch(y)
+        s3 = vault.sign_vector(dim, 0x33333333, t.device).reshape(1, n_blk, 128)
+        y = _f2_chirp128_torch(y * s3)
+        return y.reshape(n, dim)
+
+    raise ValueError(f"Unsupported rotation_mode={rotation_mode!r}; expected 'rand_h128' or 'f2_chirp'.")
+
+
 class WarpVecIndex:
-    """Zero-Training, Zero-Codebook, 384B-Vault Encrypted Progressive Multi-Bitplane Index (Single-GPU Core)."""
+    """Zero-Training, Zero-Codebook, 0-LUT Bit-Op Progressive Multi-Bitplane Vector Index (v2.1)."""
 
     def __init__(
         self,
@@ -92,14 +215,23 @@ class WarpVecIndex:
         vault: WarpVecVaultKey | None = None,
         device: str | torch.device = "cuda",
         center_cone: bool = True,
+        rotation_mode: str = "rand_h128",
     ):
+        if rotation_mode not in ("rand_h128", "f2_chirp"):
+            raise ValueError(f"rotation_mode must be 'rand_h128' or 'f2_chirp', got {rotation_mode!r}")
         self.orig_dim = int(dim)
         self.dim = _pad_dim(self.orig_dim)
         self.n_words = self.dim // 32
         self.vault = vault or WarpVecVaultKey.from_passphrase("warpvec-v2-public-default")
         self.device = torch.device(device)
         self.center_cone = center_cone
-        self.lib = _get_lib()
+        self.rotation_mode = rotation_mode
+
+        self.use_native_lib = self.device.type == "cuda"
+        self.lib = _get_lib(required=False) if self.use_native_lib else None
+        if self.use_native_lib and self.lib is None:
+            # Graceful fallback to PyTorch GPU reference if native library is not yet compiled
+            self.use_native_lib = False
 
         self.mu_rot: torch.Tensor | None = None
         self.mu_raw: torch.Tensor | None = None
@@ -107,6 +239,10 @@ class WarpVecIndex:
         self.q2: torch.Tensor | None = None
         self.q4: torch.Tensor | None = None
         self.meta: torch.Tensor | None = None
+        # Pure-PyTorch fallback buffers (used only when native CUDA/HIP .so is unavailable or device=="cpu")
+        self._ref_sign1: torch.Tensor | None = None
+        self._ref_q2_idx: torch.Tensor | None = None
+        self._ref_q4_idx: torch.Tensor | None = None
         self.n_vecs = 0
 
     def _prep_unit(self, x: np.ndarray | torch.Tensor) -> torch.Tensor:
@@ -117,14 +253,24 @@ class WarpVecIndex:
             t = F.pad(t, (0, self.dim - t.size(1)))
         return F.normalize(t, dim=-1).contiguous()
 
+    def _launch_native_rotate(self, x_in: torch.Tensor, y_out: torch.Tensor, n_vecs: int, st: int) -> None:
+        assert self.lib is not None
+        if self.rotation_mode == "rand_h128" and hasattr(self.lib, "launch_warpvec_keyed_rotate_randh128"):
+            self.lib.launch_warpvec_keyed_rotate_randh128(x_in.data_ptr(), y_out.data_ptr(), n_vecs, self.dim, st)
+        else:
+            self.lib.launch_warpvec_keyed_rotate(x_in.data_ptr(), y_out.data_ptr(), n_vecs, self.dim, st)
+
     @torch.inference_mode()
     def rotate_raw(self, t: torch.Tensor, vault: WarpVecVaultKey | None = None) -> torch.Tensor:
-        t = t.contiguous()
-        y = torch.empty_like(t)
-        (vault or self.vault).bind_gpu()
-        st = torch.cuda.current_stream(self.device).cuda_stream
-        self.lib.launch_warpvec_keyed_rotate(t.data_ptr(), y.data_ptr(), int(t.size(0)), self.dim, st)
-        return y
+        t = t.to(device=self.device, dtype=torch.float32).contiguous()
+        v = vault or self.vault
+        if self.use_native_lib and self.lib is not None:
+            y = torch.empty_like(t)
+            v.bind_gpu()
+            st = torch.cuda.current_stream(self.device).cuda_stream
+            self._launch_native_rotate(t, y, int(t.size(0)), st)
+            return y
+        return _rotate_torch_reference(t, v, self.rotation_mode)
 
     @torch.inference_mode()
     def rotate(self, x: np.ndarray | torch.Tensor, vault: WarpVecVaultKey | None = None) -> torch.Tensor:
@@ -132,13 +278,10 @@ class WarpVecIndex:
 
     @torch.inference_mode()
     def build(self, vectors: np.ndarray | torch.Tensor, batch_size: int = 32768) -> dict:
-        """Zero-training streaming index build (0-byte codebook, O(D log D) keyed F2-Chirp)."""
+        """Zero-training streaming index build (0-byte codebook, O(D log D) keyed orthogonal rotation)."""
         t0 = time.perf_counter()
         n = int(len(vectors))
         self.n_vecs = n
-        self.bp1 = torch.empty((n, self.n_words), device=self.device, dtype=torch.int32)
-        self.q2 = torch.empty((n, 2 * self.n_words), device=self.device, dtype=torch.int32)
-        self.q4 = torch.empty((n, 4 * self.n_words), device=self.device, dtype=torch.int32)
         self.meta = torch.empty((n, 4), device=self.device, dtype=torch.float32)
 
         if self.center_cone:
@@ -152,33 +295,67 @@ class WarpVecIndex:
             self.mu_raw = torch.zeros((self.dim,), device=self.device, dtype=torch.float32)
             self.mu_rot = torch.zeros((self.dim,), device=self.device, dtype=torch.float32)
 
-        self.vault.bind_gpu()
-        st = torch.cuda.current_stream(self.device).cuda_stream
-        for i0 in range(0, n, batch_size):
-            i1 = min(n, i0 + batch_size)
-            u = self._prep_unit(vectors[i0:i1])
-            r = u - self.mu_raw.unsqueeze(0)
-            rn = r.norm(dim=-1).clamp(min=1e-8).contiguous()
-            r_rot = torch.empty_like(r)
-            self.lib.launch_warpvec_keyed_rotate(r.data_ptr(), r_rot.data_ptr(), i1 - i0, self.dim, st)
-            self.lib.launch_warpvec_encode_all(
-                r_rot.data_ptr(),
-                rn.data_ptr(),
-                self.bp1[i0].data_ptr(),
-                self.q2[i0].data_ptr(),
-                self.q4[i0].data_ptr(),
-                self.meta[i0].data_ptr(),
-                i1 - i0,
-                self.dim,
-                st,
-            )
-            del u, r, rn, r_rot
-        torch.cuda.synchronize(self.device)
+        if self.use_native_lib and self.lib is not None:
+            self.bp1 = torch.empty((n, self.n_words), device=self.device, dtype=torch.int32)
+            self.q2 = torch.empty((n, 2 * self.n_words), device=self.device, dtype=torch.int32)
+            self.q4 = torch.empty((n, 4 * self.n_words), device=self.device, dtype=torch.int32)
+            self.vault.bind_gpu()
+            st = torch.cuda.current_stream(self.device).cuda_stream
+            for i0 in range(0, n, batch_size):
+                i1 = min(n, i0 + batch_size)
+                u = self._prep_unit(vectors[i0:i1])
+                r = u - self.mu_raw.unsqueeze(0)
+                rn = r.norm(dim=-1).clamp(min=1e-8).contiguous()
+                r_rot = torch.empty_like(r)
+                self._launch_native_rotate(r, r_rot, i1 - i0, st)
+                self.lib.launch_warpvec_encode_all(
+                    r_rot.data_ptr(),
+                    rn.data_ptr(),
+                    self.bp1[i0].data_ptr(),
+                    self.q2[i0].data_ptr(),
+                    self.q4[i0].data_ptr(),
+                    self.meta[i0].data_ptr(),
+                    i1 - i0,
+                    self.dim,
+                    st,
+                )
+                del u, r, rn, r_rot
+            torch.cuda.synchronize(self.device)
+        else:
+            # Pure-PyTorch fallback (identical math to native CUDA/HIP encoder)
+            self._ref_sign1 = torch.empty((n, self.dim), device=self.device, dtype=torch.float32)
+            self._ref_q2_idx = torch.empty((n, self.dim), device=self.device, dtype=torch.uint8)
+            self._ref_q4_idx = torch.empty((n, self.dim), device=self.device, dtype=torch.uint8)
+            inv_sd = 1.0 / math.sqrt(float(self.dim))
+            for i0 in range(0, n, batch_size):
+                i1 = min(n, i0 + batch_size)
+                u = self._prep_unit(vectors[i0:i1])
+                r = u - self.mu_raw.unsqueeze(0)
+                rn = r.norm(dim=-1).clamp(min=1e-8)
+                r_rot = _rotate_torch_reference(r, self.vault, self.rotation_mode)
+                u_rot = r_rot / rn.unsqueeze(-1)
+                c1 = (u_rot.abs().sum(dim=-1) * inv_sd).clamp(min=1e-6)
+                mu_u = u_rot.mean(dim=-1, keepdim=True)
+                sigma = ((u_rot - mu_u).pow(2).mean(dim=-1)).clamp(min=1e-12).sqrt()
+                self._ref_sign1[i0:i1] = torch.where(u_rot >= 0.0, 1.0, -1.0)
+                z = u_rot / sigma.unsqueeze(-1)
+                c2 = torch.where(z < 0.0, torch.where(z < -0.9816, 0, 1), torch.where(z < 0.9816, 2, 3)).to(torch.uint8)
+                q4_lim = 2.95 * sigma.unsqueeze(-1)
+                c4 = torch.round((u_rot + q4_lim) * (15.0 / (2.0 * q4_lim))).clamp(0, 15).to(torch.uint8)
+                self._ref_q2_idx[i0:i1] = c2
+                self._ref_q4_idx[i0:i1] = c4
+                self.meta[i0:i1, 0] = rn
+                self.meta[i0:i1, 1] = 1.0 / c1
+                self.meta[i0:i1, 2] = rn / c1
+                self.meta[i0:i1, 3] = sigma
+
         elapsed_s = time.perf_counter() - t0
         return {
             "n_vecs": n,
             "dim": self.orig_dim,
             "padded_dim": self.dim,
+            "rotation_mode": self.rotation_mode,
+            "backend": "native_cuda_hip" if self.use_native_lib else "torch_reference",
             "codebook_bytes": 0,
             "mu_vector_bytes": self.dim * 4 if self.center_cone else 0,
             "train_time_s": 0.0,
@@ -198,31 +375,42 @@ class WarpVecIndex:
         query_vault: WarpVecVaultKey | None = None,
     ) -> tuple[np.ndarray, np.ndarray, dict]:
         """0-LUT Bit-Op scan (Layer 1: 1-bit/dim) + optional Risk-Triggered Progressive Max-Lloyd Rerank."""
-        assert self.bp1 is not None and self.meta is not None and self.mu_rot is not None
+        assert self.meta is not None and self.mu_rot is not None
         q_rot = self.rotate(queries, vault=query_vault)
         Q = int(q_rot.size(0))
-        st = torch.cuda.current_stream(self.device).cuda_stream
-
         q_mu_dot = (q_rot @ self.mu_rot).contiguous()
-        q_bp4 = torch.empty((Q, 4, self.n_words), device=self.device, dtype=torch.int32)
-        q_meta = torch.empty((Q, 4), device=self.device, dtype=torch.float32)
-        self.lib.launch_warpvec_quantize_query_4bit(
-            q_rot.data_ptr(), q_bp4.data_ptr(), q_meta.data_ptr(), Q, self.dim, st
-        )
 
-        scores = torch.empty((Q, self.n_vecs), device=self.device, dtype=torch.float32)
-        self.lib.launch_warpvec_scan_0lut_popc(
-            self.bp1.data_ptr(),
-            self.meta.data_ptr(),
-            q_bp4.data_ptr(),
-            q_meta.data_ptr(),
-            q_mu_dot.data_ptr(),
-            scores.data_ptr(),
-            self.n_vecs,
-            Q,
-            self.dim,
-            st,
-        )
+        if self.use_native_lib and self.lib is not None:
+            assert self.bp1 is not None and self.q2 is not None and self.q4 is not None
+            st = torch.cuda.current_stream(self.device).cuda_stream
+            q_bp4 = torch.empty((Q, 4, self.n_words), device=self.device, dtype=torch.int32)
+            q_meta = torch.empty((Q, 4), device=self.device, dtype=torch.float32)
+            self.lib.launch_warpvec_quantize_query_4bit(
+                q_rot.data_ptr(), q_bp4.data_ptr(), q_meta.data_ptr(), Q, self.dim, st
+            )
+
+            scores = torch.empty((Q, self.n_vecs), device=self.device, dtype=torch.float32)
+            self.lib.launch_warpvec_scan_0lut_popc(
+                self.bp1.data_ptr(),
+                self.meta.data_ptr(),
+                q_bp4.data_ptr(),
+                q_meta.data_ptr(),
+                q_mu_dot.data_ptr(),
+                scores.data_ptr(),
+                self.n_vecs,
+                Q,
+                self.dim,
+                st,
+            )
+        else:
+            assert self._ref_sign1 is not None
+            qmin = q_rot.min(dim=-1, keepdim=True).values
+            qmax = q_rot.max(dim=-1, keepdim=True).values
+            qstep = ((qmax - qmin) / 15.0).clamp(min=1e-7)
+            q_quant = torch.round((q_rot - qmin) / qstep).clamp(0, 15) * qstep + qmin
+            inv_sd = 1.0 / math.sqrt(float(self.dim))
+            dot_q_s = q_quant @ self._ref_sign1.T
+            scores = q_mu_dot.unsqueeze(-1) + (dot_q_s * inv_sd) * self.meta[:, 2].unsqueeze(0)
 
         if rerank_bits <= 1:
             vals, idx = torch.topk(scores, k=top_k, dim=-1, largest=True, sorted=True)
@@ -246,22 +434,39 @@ class WarpVecIndex:
             r_rows = torch.nonzero(risky_mask, as_tuple=False).squeeze(-1)
             r_q = q_rot[r_rows].contiguous()
             r_mu = q_mu_dot[r_rows].contiguous()
-            r_cands = cand_idx[r_rows].to(torch.int32).contiguous()
-            r_scores = torch.empty((int(r_rows.size(0)), cand_k), device=self.device, dtype=torch.float32)
-            self.lib.launch_warpvec_rerank_maxlloyd(
-                self.q2.data_ptr(),
-                self.q4.data_ptr(),
-                self.meta.data_ptr(),
-                r_q.data_ptr(),
-                r_mu.data_ptr(),
-                r_cands.data_ptr(),
-                r_scores.data_ptr(),
-                int(r_rows.size(0)),
-                self.dim,
-                cand_k,
-                int(rerank_bits),
-                st,
-            )
+            if self.use_native_lib and self.lib is not None:
+                assert self.q2 is not None and self.q4 is not None
+                st = torch.cuda.current_stream(self.device).cuda_stream
+                r_cands = cand_idx[r_rows].to(torch.int32).contiguous()
+                r_scores = torch.empty((int(r_rows.size(0)), cand_k), device=self.device, dtype=torch.float32)
+                self.lib.launch_warpvec_rerank_maxlloyd(
+                    self.q2.data_ptr(),
+                    self.q4.data_ptr(),
+                    self.meta.data_ptr(),
+                    r_q.data_ptr(),
+                    r_mu.data_ptr(),
+                    r_cands.data_ptr(),
+                    r_scores.data_ptr(),
+                    int(r_rows.size(0)),
+                    self.dim,
+                    cand_k,
+                    int(rerank_bits),
+                    st,
+                )
+            else:
+                assert self._ref_q2_idx is not None and self._ref_q4_idx is not None
+                cids = cand_idx[r_rows]  # [R, K]
+                rn = self.meta[cids, 0]  # [R, K]
+                sig = self.meta[cids, 3]  # [R, K]
+                if int(rerank_bits) == 2:
+                    lut = torch.tensor(_LLOYD2, device=self.device, dtype=torch.float32)
+                    recon = lut[self._ref_q2_idx[cids].long()] * sig.unsqueeze(-1)
+                else:
+                    lim = 2.95 * sig.unsqueeze(-1)
+                    recon = self._ref_q4_idx[cids].float() * (2.0 * lim / 15.0) - lim
+                dots = torch.einsum("rd,rkd->rk", r_q, recon)
+                r_scores = r_mu.unsqueeze(-1) + rn * dots
+
             rv, rpos = torch.topk(r_scores, k=top_k, dim=-1, largest=True, sorted=True)
             final_idx[r_rows] = torch.gather(cand_idx[r_rows], 1, rpos)
             final_vals[r_rows] = rv

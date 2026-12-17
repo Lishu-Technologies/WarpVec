@@ -4,18 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warpvec"
-version = "2.0.0"
-description = "Zero-Training, Zero-Codebook, 0-LUT Hardware Bit-Op & 384B-Vault Encrypted Progressive Vector Compression Engine"
+version = "2.1.0"
+description = "WarpVec v2.1: Zero-Training, Zero-Codebook, 0-LUT Bit-Op RaBitQ-Style Progressive Vector Engine (CUDA & AMD ROCm/HIP)"
 readme = "README.md"
 license = {text = "AGPL-3.0-or-later OR Commercial"}
 requires-python = ">=3.10"
 authors = [
-    {name = "Lishu Technologies", email = "founder@lishudijun.com"},
+    {name = "Li, Shu (Lishu Technologies)", email = "founder@lishudijun.com"},
 ]
+keywords = ["vector-search", "ann", "rabitq", "quantization", "hadamard", "cuda", "rocm", "hip", "rag", "popcnt"]
 dependencies = [
     "numpy>=1.24",
-    "torch>=2.3",
+    "torch>=2.5",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff==0.6.9"]
 
 [project.urls]
 Homepage = "https://github.com/Lishu-Technologies/WarpVec"
@@ -24,3 +28,10 @@ Repository = "https://github.com/Lishu-Technologies/WarpVec"
 
 [tool.setuptools.packages.find]
 include = ["warpvec*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]

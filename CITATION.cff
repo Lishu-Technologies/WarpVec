@@ -1,27 +1,30 @@
 cff-version: 1.2.0
-title: "WarpVec v2.0: Zero-Codebook, Training-Free Encrypted GPU Vector Retrieval Engine"
-message: "If you use WarpVec in your research, benchmarks, or production systems, please cite this software."
+title: "WarpVec v2.1: Zero-Codebook, 0-LUT Hardware Bit-Op RaBitQ-Style GPU Vector Engine (CUDA & ROCm/HIP)"
+message: "If you use WarpVec in your research or engineering, please cite this software."
 type: software
-version: "2.0.0"
-date-released: "2026-12-14"
-license: "AGPL-3.0"
+version: "2.1.0"
+date-released: "2026-12-17"
+license: "AGPL-3.0-or-later"
 repository-code: "https://github.com/Lishu-Technologies/WarpVec"
 url: "https://github.lishudijun.com/"
 authors:
   - family-names: "Li"
     given-names: "Shu"
     affiliation: "Lishu Technologies"
-    email: "contact@lishudijun.com"
+    email: "founder@lishudijun.com"
 keywords:
   - "vector search"
-  - "encrypted RAG"
-  - "zero-LUT"
-  - "CUDA bit-plane"
-  - "F2-Chirp"
   - "approximate nearest neighbor"
+  - "RaBitQ"
+  - "randomized Hadamard"
+  - "CUDA"
+  - "ROCm"
+  - "HIP"
+  - "RAG"
+  - "quantization"
 abstract: >-
-  WarpVec v2.0 is a zero-codebook (0 B LUT), training-free GPU vector search engine built on
-  involutory F2-Chirp orthogonal transforms, streaming cone-mean centering, and native CUDA
-  bit-plane popcount kernels. It achieves 92.89% Float-NN5@10 on real 100K CLIP embeddings
-  at 1.021 bits/dim effective bandwidth, scans 1,000,000 vectors in 0.288 ms using 64 MiB GPU
-  memory, and provides native tenant-keyed encrypted cloud RAG with 0.00% wrong-key recall.
+  WarpVec v2.1 is an open-core single-source NVIDIA CUDA and AMD ROCm/HIP zero-codebook,
+  training-free RaBitQ-style GPU vector compression and retrieval engine. It combines
+  single-pass keyed Rand-Sign H_128 full-support orthogonal whitening (128/128 non-zero
+  support per block), streaming cone-mean centering, 0-LUT asymmetric 4-bit query x 1-bit
+  database __popc scanning, and progressive 2-bit/4-bit Max-Lloyd Top-K re-ranking.

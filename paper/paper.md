@@ -1,12 +1,13 @@
 ---
-title: 'WarpVec 2.0: A Zero-Codebook, Training-Free CUDA Engine for Encrypted GPU Vector Retrieval'
+title: 'WarpVec v2.1: A Zero-Codebook, Training-Free CUDA & ROCm/HIP Engine for GPU Vector Retrieval'
 tags:
   - Python
   - CUDA
+  - ROCm
   - vector search
   - approximate nearest neighbor
   - quantization
-  - encrypted retrieval
+  - RaBitQ
   - retrieval-augmented generation
 authors:
   - name: Shu Li
@@ -15,7 +16,7 @@ authors:
 affiliations:
   - name: Lishu Technologies
     index: 1
-date: 14 December 2026
+date: 17 December 2026
 bibliography: paper.bib
 ---
 
@@ -23,7 +24,7 @@ bibliography: paper.bib
 
 Dense vector retrieval underpins modern Retrieval-Augmented Generation (RAG), multimodal image-text search, and large-scale scientific literature indexing. However, widely deployed vector quantization libraries rely on offline clustering to learn codebooks, suffer from GPU shared-memory lookup-table (LUT) bottlenecks, lose accuracy under streaming distribution drift, and store plaintext indices vulnerable to embedding inversion in multi-tenant clouds.
 
-**WarpVec 2.0** is an open-source Python and CUDA software package for zero-training, zero-codebook (`0 B` LUT) approximate nearest neighbor (ANN) vector compression and search on GPUs. Built around a deterministic, tenant-keyed orthogonal transform (`F2-Chirp`), lightweight streaming cone-mean centering (`2 KB` for 512-dimensional embeddings), and register-level CUDA bit-plane `popcount` (`__popc`) kernels, WarpVec 2.0 compresses 512-dimensional embeddings by `32×` (`64 B/vector`) for Level-1 GPU scanning while optionally performing risk-triggered Level-2 re-ranking using exact post-transform 4-bit Max-Lloyd Gaussian codes (`~1.02 bits/dim` effective bandwidth). Because the orthogonal transform is strictly parameterized by a 384-byte tenant key, WarpVec 2.0 simultaneously decorrelates embedding coordinates and encrypts cloud indices with zero additional query latency.
+**WarpVec v2.1** is an open-source Python, CUDA, and AMD ROCm/HIP software package for zero-training, zero-codebook (`0 B` LUT) approximate nearest neighbor (ANN) vector compression and search on GPUs. Built in the randomized orthogonal binary quantization lineage of RaBitQ [@gao2024rabitq], WarpVec combines a fast single-pass $O(D \log D)$ keyed `Rand-Sign H_128` full-support orthogonal transform (with legacy `F2-Chirp` compatibility), lightweight streaming cone-mean centering (`2 KB` for 512-dimensional embeddings), and register-level bit-plane `popcount` (`__popc`) kernels. WarpVec compresses 512-dimensional embeddings by `32×` (`64 B/vector`, or `61.04 MiB` per million vectors) for Level-1 GPU scanning while optionally performing risk-triggered Level-2 re-ranking using post-rotation 2-bit/4-bit Max-Lloyd Gaussian codes (`~1.01–1.02 bits/dim` effective bandwidth). Parameterizing the orthogonal transform with a 384-byte tenant key simultaneously decorrelates embedding coordinates and provides zero-overhead keyed projection obfuscation for multi-tenant separation (noting that pairwise inner products are preserved, so this constitutes projection obfuscation rather than IND-CPA cryptographic encryption).
 
 # Statement of need
 
@@ -34,13 +35,13 @@ Researchers and engineers building large-scale RAG pipelines, semantic search en
 3. **Anisotropy of real neural embeddings:** Learned multimodal and text embeddings (such as CLIP [@radford2021learning]) concentrate inside a narrow high-dimensional cone (with mean vector norm $\|\mu\|_2 \approx 0.72$). Naive binary sign quantization without centering wastes substantial representational entropy.
 4. **Cloud embedding privacy:** Hosting plaintext vector databases in shared cloud infrastructure exposes proprietary knowledge bases to embedding inversion and unauthorized semantic probing.
 
-WarpVec 2.0 directly addresses all four needs in a compact, self-contained CUDA/Python library that requires zero training (`0.00 s`), stores zero codebooks (`0 B`), runs comfortably on a single 12 GB consumer GPU, and embeds cryptographic tenant isolation natively inside the retrieval geometry.
+WarpVec v2.1 directly addresses all four needs in a compact, self-contained CUDA/ROCm-HIP/Python library that requires zero training (`0.00 s`), stores zero codebooks (`0 B`), runs comfortably on a single 12 GB consumer GPU, and embeds keyed tenant projection isolation natively inside the retrieval geometry.
 
 # State of the field
 
 Approximate nearest neighbor search has been extensively advanced by graph-based indices such as HNSW [@malkov2018efficient], tree- and quantization-based engines such as Faiss [@johnson2019billion] and ScaNN [@guo2020accelerating], and randomized binary quantization methods such as RaBitQ [@gao2024rabitq]. Graph indices like HNSW deliver high recall but incur large memory overhead for storing full-precision vectors and adjacency lists. Quantization indices in Faiss (`IVF-PQ` / `OPQ`) dramatically shrink memory but require dataset-specific training, maintain megabyte-scale codebooks, and perform LUT-heavy distance accumulation. RaBitQ eliminates learned codebooks through randomized orthogonal projections and unbiased geometric estimators, demonstrating the promise of data-independent quantization.
 
-WarpVec 2.0 complements and extends this lineage along three practical engineering axes: (i) it replaces dense $O(D^2)$ random rotation matrices with a fast, deterministic $O(D \log D)$ orthogonal `F2-Chirp` butterfly transform driven directly by a 384-byte cryptographic key; (ii) it pairs streaming cone-mean centering with fused CUDA 4-bit query bit-slicing and bitwise `XNOR + __popc` scanning (completely avoiding LUT gathers); and (iii) it integrates a progressive 4-bit Max-Lloyd Gaussian Level-2 re-ranker and optional margin-based risk triggering (`risk_margin_tau`), achieving near-FP32 recall at `~1.02 bits/dim` effective bandwidth while providing built-in multi-tenant encrypted cloud RAG.
+WarpVec v2.1 complements and extends this lineage along three practical engineering axes: (i) it replaces dense $O(D^2)$ random rotation matrices with a fast, deterministic $O(D \log D)$ single-pass keyed `Rand-Sign H_128` butterfly transform (128/128 full non-zero support, `1.67×` faster than v2.0 `F2-Chirp` and `+13.83%` higher Layer-1 recall on heavy-tailed outliers); (ii) it pairs streaming cone-mean centering with fused single-source CUDA/ROCm-HIP 4-bit query bit-slicing and bitwise `AND + __popc` scanning (completely avoiding LUT gathers); and (iii) it integrates a progressive 4-bit Max-Lloyd Gaussian Level-2 re-ranker and optional margin-based risk triggering (`risk_margin_tau`), achieving near-FP32 recall at `~1.02 bits/dim` effective bandwidth while providing built-in multi-tenant keyed-projection obfuscation.
 
 # Software design and mathematical architecture
 

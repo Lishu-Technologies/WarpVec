@@ -1,122 +1,125 @@
 <div align="center">
 
-# ⚡ WarpVec 2.0
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo_dark.svg">
+  <img src="docs/assets/logo_light.svg" width="340" alt="WarpVec">
+</picture>
 
-**Zero-Training · Zero-Codebook · 0-LUT Hardware Bit-Op & 384B-Vault Encrypted Progressive Vector Compression Engine**
+### Zero-codebook, 0-LUT hardware bit-op RaBitQ-style GPU vector engine
+### with single-pass Rand-Sign H_128 rotation for CUDA & AMD ROCm/HIP
 
-*Drop `100K–1B` Embedding Memory by **`32×`** (`64 B/vec` L1 GPU scan) · **`92.89%`** Float-NN5@10 Recall (`+25.6%` over 64B OPQ/PQ, `+17.5%` over 128B OPQ/PQ) · **`0.288 ms`** on **1,000,000 Vectors** (RTX 3060 12 GB) · **Zero-Latency Encrypted Cloud RAG** (`0.00%` Wrong-Key Leak)*
-
-[![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](COMMERCIAL_LICENSE.md)
-[![Enterprise Demo](https://img.shields.io/badge/Enterprise_Demo-Encrypted_RAG_Showcase-00C896.svg)](https://github.lishudijun.com/demo/#warpvec)
+[![CI](https://github.com/Lishu-Technologies/WarpVec/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishu-Technologies/WarpVec/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v2.1.0-10b981.svg)](CHANGELOG.md)
+[![License](https://img.shields.io/badge/license-AGPL_3.0_%2F_Commercial-2563eb.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173750.svg)](https://doi.org/10.5281/zenodo.25173750)
-[![CUDA](https://img.shields.io/badge/CUDA-0--LUT_POPCNT-76B900.svg)](#quick-start)
-[![Codebook](https://img.shields.io/badge/Codebook-0_Bytes_%2F_0s_Train-brightgreen.svg)](#why-warpvec-20)
-[![1M Latency](https://img.shields.io/badge/1M_Vectors-0.288_ms-orange.svg)](#verified-benchmarks-single-rtx-3060-12-gb)
-[![Encrypted RAG](https://img.shields.io/badge/Encrypted_RAG-0.00%25_Wrong--Key-red.svg)](#zero-latency-encrypted-cloud-rag)
-[![WarpBit](https://img.shields.io/badge/Ecosystem-WarpBit_v0.6-624AFF.svg)](https://github.com/Lishu-Technologies/WarpBit)
+[![Sister Project](https://img.shields.io/badge/ecosystem-WarpBit_v0.7-0ea5e9.svg)](https://github.com/Lishu-Technologies/WarpBit)
 
-[**Architecture & Commercial Plan**](docs/ARCHITECTURE_AND_COMMERCIAL_PLAN.md) | [**Verified 100K & 1M Benchmarks**](#verified-benchmarks-single-rtx-3060-12-gb) | [**Encrypted Cloud RAG**](#zero-latency-encrypted-cloud-rag) | [**Quick Start**](#quick-start) | [**Commercial License**](COMMERCIAL_LICENSE.md)
+[Quick Start](#quick-start) · [v2.1 Benchmarks](#verified-benchmarks-rtx-3060-12-gb) · [Keyed-Projection RAG](#keyed-projection-cloud-rag-scope--boundaries) · [Raw JSON](results/README.md) · [中文](README_zh.md)
 
 </div>
 
----
+<br>
 
-## Why WarpVec 2.0?
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero_v21_dark.png">
+  <img src="docs/assets/hero_v21_light.png" width="100%" alt="WarpVec v2.1 Verified RTX 3060 Benchmark Overview">
+</picture>
 
-Legacy vector quantizers (Faiss OPQ/PQ) require slow per-domain K-Means codebook training (`7–11 s+`), carry megabytes of static codebooks, collapse by **`-26.4%`** on cross-domain transfer, rely on memory-bound random LUT gathers, and store plaintext embeddings vulnerable to inversion attacks.
+| 0.269 ms 1M L1 Scan | 99.18% Heavy-Tail Recall | 1.67x Faster Rotation | 0 B Codebook / 0.0 s Train |
+| :--- | :--- | :--- | :--- |
+| 3,721 QPS kernel (1.18 ms E2E) | 100K NN5@10 (1.020 b/d eff.) | 71.8M vec/s (`Rand-Sign H_128`) | 61.04 MiB (64.0 MB) per 1M vecs |
 
-**WarpVec 2.0** — built on the [**WarpBit v0.6**](https://github.com/Lishu-Technologies/WarpBit) mathematical stack — replaces the entire pipeline:
-
-1. **Zero-Training `F2-Chirp(VaultKey)` Orthogonal Whitening + `2 KB` Streaming Cone-Centering (`mu`)**
-   - Deterministic `$O(D \log D)$` orthogonal butterfly (`2.98e-8` orthogonality error, `0 B` codebook, `0.00 s` training).
-   - Eliminates both heavy-tailed channel outliers and the universal embedding cone bias (`||mu|| ≈ 0.72` on CLIP/LLM embeddings), giving **zero cross-domain degradation** on any new industry, language, or embedding model.
-2. **Pure CUDA 0-LUT Hardware Bit-Op Scan (`__popc`)**
-   - Compresses Layer-1 to **`1-bit/dim` (`64 B/vec` for 512-dim → `64.0 MiB` per 1,000,000 vectors!)** with exact geometric unbiased correction.
-   - In-CUDA 4-bit query bit-slicing + asymmetric `AND + __popc` executes with **zero LUT gathers**, scanning **1,000,000 vectors in `0.288 ms`** on a single consumer **RTX 3060 12 GB**.
-3. **Risk-Triggered Progressive Post-`F2-Chirp` Max-Lloyd Rerank (`~1.01–1.02 bit/dim` Effective)**
-   - Layer-1 `64 B` scan captures **`96.84%`** of true FP32 Top-5 neighbors inside Top-512; fetching Post-`F2-Chirp` Max-Lloyd `4-bit` codes ONLY for Top-K candidates costs just **`+0.01–0.02 bit/dim`** average bandwidth while jumping recall to **`92.89%`**!
-4. **Zero-Latency Encrypted Cloud RAG**
-   - Because `F2-Chirp(VaultKey)` strictly preserves inner products (`<R_k q, R_k x> == <q, x>`), authorized clients search encrypted cloud indexes at **0.00 ms extra latency**, while an attacker stealing the entire cloud database without the **384-byte Vault key** gets **`0.00%` recall (`cos ≈ 0.000`)**.
-
----
-
-## Verified Benchmarks (Single RTX 3060 12 GB)
-
-### 1. Real 100,000-Vector 512-Dim CLIP Blind Image-to-Text Retrieval
-
-Evaluated head-to-head on two non-overlapping blind panels (`1,024` queries & `512` blind holdout queries × `100,000` real CLIP text vectors):
-
-| Method | Codebook / Train Time | GPU Scan Size (100K) | Effective Bandwidth | Panel 1 Top-1 / Top-10 | Panel 1 Float-NN5@10 | Panel 2 Blind Top-1 | Panel 2 Float-NN5@10 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| *Exact FP32 Oracle* | *—* | *204.8 MB* | *32.00 b/d* | *358 / 687* | *100.00%* | *184* | *100.00%* |
-| Faiss OPQ/PQ 64B (Baseline) | `1.84 MB` / `7.6 s` | `8.24 MB` | `1.00 b/d` | `301 / 683` | `67.27%` | `131` | `66.52%` |
-| Faiss OPQ/PQ 64B + 2-Round Refine | `1.84 MB` / `7.6 s` | `8.24 MB` | `1.00 b/d` | `321 / 694` | `73.55%` | `137` | `73.48%` |
-| Faiss OPQ/PQ **128B** | `1.84 MB` / `10.7 s` | `14.64 MB` | `2.00 b/d` | `318 / 671` | `75.35%` | `149` | `73.67%` |
-| **WarpVec 2.0 (`64B L1 → Top256 4b`)** | **`0 B` / `0.00 s`** | **`6.80 MB`** | **`1.010 b/d`** | **`341 / 693`** | **`88.24%`** | **`183`** *(-1 vs FP32!)* | **`87.58%`** |
-| **WarpVec 2.0 (`64B L1 → Top512 4b`)** | **`0 B` / `0.00 s`** | **`6.80 MB`** | **`1.021 b/d`** | **`341 / 693`** | **`92.89%`** (**`+25.6%`**) | **`182`** | **`92.66%`** (**`+26.1%`**) |
-| **WarpVec 2.0 (Wrong-Key Attack)** | — | — | — | **`0 / 256`** | **`0.00%`** | **`0 / 256`** | **`0.00%`** (`cos = -0.020`) |
-
-### 2. 1,000,000-Vector Scale Stress Test (`examples/bench_1m_rtx3060.py`, RTX 3060 12 GB)
-
-| Metric (`1,000,000 × 512-dim` Anisotropic Cone) | Measured Result |
-| :--- | :---: |
-| **Zero-Training Index Build (`1M` vectors)** | **`0.13 s`** (**`7.7M vectors/sec`**, `0 B` codebook) |
-| **Layer-1 GPU Scan Footprint (`1M` vectors)** | **`64.0 MiB`** (`1.00102 bit/dim` effective read) |
-| **16 Buried Needles Top-1 Recall** | **`16 / 16` (`100.0%`)** |
-| **1,000,000-Vector Single-Query Latency** | **`0.288 ms` median** (`3,472 QPS` on 1M vectors!) |
+*Built in the randomized orthogonal binary quantization lineage of **RaBitQ** (Gao & Long, SIGMOD 2024), replacing dense O(D^2) rotation matrices with single-pass O(D log D) keyed `Rand-Sign H_128` butterflies and single-source CUDA / AMD ROCm HIP `__popc` kernels. Figures above are generated directly from [`results/v2.1/bench_v21_rtx3060.json`](results/v2.1/bench_v21_rtx3060.json) via [`docs/assets/make_figures.py`](docs/assets/make_figures.py).*
 
 ---
 
 ## Quick Start
 
-Requirements: Linux / WSL2, NVIDIA GPU (`sm_80` / `sm_86` / `sm_89` / `sm_90` / `sm_120`), CUDA Toolkit (`nvcc`), PyTorch ≥ 2.3.
+**Requirements**: Linux / WSL2, Python >= 3.10, PyTorch >= 2.5, NVIDIA CUDA (`sm_80`–`sm_120`, `nvcc`) or AMD ROCm / Hygon DCU (`gfx1100`, `gfx1201`, `gfx936`, `hipcc`). Pure-CPU/PyTorch fallback is built in for development and CI without a GPU.
 
 ```bash
-git clone https://github.com/Lishu-Technologies/WarpVec.git
-cd WarpVec
-
+git clone https://github.com/Lishu-Technologies/WarpVec.git && cd WarpVec
 pip install --no-build-isolation -e .
-bash csrc/build.sh  # Compiles warpvec/lib/libwarpvec_f2.so
 
-# 1. Run 1,000,000-vector 0.288 ms GPU benchmark
-python examples/bench_1m_rtx3060.py
+# Build native GPU shared library (choose CUDA or AMD ROCm / Hygon HIP)
+bash csrc/build.sh      # NVIDIA CUDA -> warpvec/lib/libwarpvec_f2.so
+# bash csrc/build_hip.sh  # AMD RDNA 3/4, CDNA, or Hygon DCU HIP
 
-# 2. Run Zero-Latency Encrypted Cloud RAG security proof
-python examples/encrypted_rag_demo.py
+# Verify CPU + GPU unit tests & reproduce v2.1 RTX 3060 benchmark
+pytest -v tests/
+python examples/bench_v21_rtx3060.py
 ```
 
 ```python
-import torch
 from warpvec import WarpVecIndex, WarpVecVaultKey
 
-vault = WarpVecVaultKey.from_passphrase("enterprise-tenant-384b-secret")
-index = WarpVecIndex(dim=1536, vault=vault)  # Auto-pads any dim to multiple of 128
+vault = WarpVecVaultKey.from_passphrase("tenant-384b-projection-key")
+index = WarpVecIndex(dim=1536, vault=vault, rotation_mode="rand_h128")  # auto-pads to multiple of 128
 
-index.build(embeddings)  # 0s training, 0B codebook, encrypted on the fly!
+index.build(embeddings)  # 0 s training, 0 B codebook
 ids, scores, meta = index.search(queries, top_k=10, rerank_bits=4, rerank_cand_k=256)
 ```
 
 ---
 
-## Zero-Latency Encrypted Cloud RAG & Commercial Enterprise Edition
+## What Changed in v2.1
 
-**WarpVec** uses a clean **Open-Core (`AGPL-3.0`) + Enterprise Commercial** architecture ([full decoupling plan](docs/ARCHITECTURE_AND_COMMERCIAL_PLAN.md)):
+```mermaid
+flowchart LR
+    V["Unit Vectors u_i\n(Any Dim -> Pad 128)"] --> C["Streaming Cone-Centering\nr_i = u_i - mu (2 KB)"]
+    C --> R["Keyed Rand-Sign H_128\n128/128 Full Support · 2x FWHT"]
+    R --> L1["Layer-1 1-Bit Sign Pack\n64 B/vec · 0-LUT __popc Scan"]
+    R --> L2["Layer-2 Max-Lloyd 2b / 4b\nProgressive Top-K Rerank"]
+    L1 --> Q["4-Bit Query Bit-Slicing\nCUDA & AMD ROCm/HIP"]
+    Q & L2 --> Out["Top-K IDs & Scores\n~1.01–1.02 bits/dim eff."]
+```
 
-- **Open Core (`AGPL-3.0`, this repo)**: Single-GPU 0-LUT `__popc` CUDA engine, `F2-Chirp(VaultKey)` whitening, progressive Max-Lloyd rerank, and reproducible 1M & encrypted RAG benchmarks.
-- **WarpVec Enterprise (Closed-Source Commercial SDK, AGPL-Free)**:
-  - **AGPL-Free SaaS / On-Prem Commercial Rights**
-  - **Boundary Bit-Flip Optimizer** (`20×–27×` faster L1 refinement, `+15%` L1 recall at `0` extra bytes)
-  - **KMS / HSM 384B Vault Key Lifecycle & Anti-Collusion Forensic Vector Watermarking**
-  - **Billion-Scale (`1B–10B`) Sharded Engine + NVMe `io_uring` Tier-2 Store**
-  - **Multi-Platform Native Kernels** (**CPU AVX-512 `VPOPCNTDQ`**, **AMD ROCm**, **Hygon DCU**, **Huawei Ascend**) & **Milvus / Qdrant / pgvector Connectors**
-
-Commercial & Enterprise inquiries:
-- **Email**: [founder@lishudijun.com](mailto:founder@lishudijun.com)
-- **WeChat**: `MG31t96`
-- **Sister Project**: [Lishu-Technologies/WarpBit](https://github.com/Lishu-Technologies/WarpBit) (LLM / MoE / DiT Weight & Infinite-Context Compression)
+1. **Single-Pass `Rand-Sign H_128` Replaces `F2-Chirp` as Default (`rotation_mode="rand_h128"`)**:
+   - Eliminates the partial 64/128 support of `F2-Chirp` (`max |R_ij| = 0.3438`) in favor of exact 128/128 full-support orthogonal dispersion (`max |R_ij| = 1/sqrt(128) = 0.0884`, `||R^T R - I|| = 5.96e-8`), cutting FWHT-128 passes from 6 to 2 per 128-dim block (`1.67x` faster rotation and `+13.83%` Layer-1 recall on heavy-tailed outlier vectors).
+   - Legacy `rotation_mode="f2_chirp"` remains supported for backward compatibility.
+2. **Single-Source NVIDIA CUDA + AMD ROCm/HIP + Hygon DCU Kernel (`csrc/warpvec_compat.h`, `csrc/build_hip.sh`)**:
+   - Uses Wave32/Wave64-safe 32-lane sub-warp shuffles and ballots with zero PTX inline assembly.
 
 ---
 
-## License
+## Verified Benchmarks (RTX 3060 12 GB)
 
-Dual-licensed under [**GNU AGPL-3.0**](LICENSE) and [**Commercial License**](COMMERCIAL_LICENSE.md).
+### 1. Live v2.1 (`Rand-Sign H_128`) vs v2.0 (`F2-Chirp`) Head-to-Head ([raw JSON](results/v2.1/bench_v21_rtx3060.json))
+
+| Metric (NVIDIA RTX 3060 12 GB, CUDA 13.0, PyTorch 2.14) | v2.0 `F2-Chirp` | **v2.1 `Rand-Sign H_128`** | Improvement |
+| :--- | :---: | :---: | :---: |
+| **128-D Support / Max `|R_ij|`** | 64 / 128 (`0.3438`) | **128 / 128 (`0.0884`)** | Full minimax dispersion |
+| **Pure Rotation Throughput** (`200K x 512`, n=5 median) | 43.01M vec/s (4.65 ms) | **71.76M vec/s (2.79 ms)** | **1.67x faster** |
+| **100K Heavy-Tail L1 1-Bit Recall** (NN5@10, 512 queries) | 46.95% | **60.78%** | **+13.83%** (0 extra bytes) |
+| **100K Heavy-Tail Top-256 4-Bit Recall** (`1.010 b/d`) | 96.60% | **98.87%** | **+2.27%** |
+| **100K Heavy-Tail Top-512 4-Bit Recall** (`1.020 b/d`) | 97.62% | **99.18%** | **+1.56%** |
+| **1M-Vector Build Time** (`0 B` codebook, `0.0 s` train) | 0.133 s (7.51M/s) | **0.127 s (7.89M/s)** | Faster zero-train ingest |
+| **1M-Vector Pure L1 `__popc` Kernel / E2E Latency** | 0.267 ms / 1.175 ms | **0.269 ms (3,721 QPS) / 1.180 ms E2E** | 16/16 needles, 61.04 MiB L1 |
+| **Wrong-Key 256-Query Recall** (uncentered) | 0.00% | **0.00%** | Tenant query separation |
+
+*Timing transparency*: `0.269 ms` (`3,721 QPS`) is the CUDA-Event pure GPU 1M 0-LUT `__popc` scan kernel; `1.180 ms` (`848 QPS`) is full Python+CUDA end-to-end `index.search()` latency including `torch.topk` and host copy.
+
+### 2. Real 100K 512-D CLIP Blind Retrieval Reference (v2.0 Baseline vs Faiss OPQ/PQ)
+
+| Method | Codebook / Train | GPU Scan (100K) | Effective b/d | Panel 1 NN5@10 | Panel 2 Blind NN5@10 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| *Exact FP32 Oracle* | *—* | *204.8 MB* | *32.00* | *100.00%* | *100.00%* |
+| Faiss OPQ/PQ 64B (Baseline) | 1.84 MB / 7.6 s | 8.24 MB | 1.00 | 67.27% | 66.52% |
+| Faiss OPQ/PQ 128B | 1.84 MB / 10.7 s | 14.64 MB | 2.00 | 75.35% | 73.67% |
+| **WarpVec (`64B L1 -> Top512 4b`)** | **0 B / 0.00 s** | **6.80 MB** | **1.021** | **92.89%** | **92.66%** |
+
+---
+
+## Keyed-Projection Cloud RAG (Scope & Boundaries)
+
+Because `Rand-Sign H_128(VaultKey)` is strictly orthogonal ($\langle R_K q, R_K x \rangle = \langle q, x \rangle$), authorized clients search rotated indexes with **0 ms extra query overhead**, while unauthorized probes without the 384-byte `SHAKE-256` key collapse to **0.00% recall**.
+
+> **Security boundary**: Deterministic orthogonal rotation preserves pairwise inner products among stored vectors ($\langle R_K x_i, R_K x_j \rangle = \langle x_i, x_j \rangle$). Therefore, `WarpVecVaultKey` provides **keyed orthogonal projection obfuscation / tenant separation**, **not IND-CPA cryptographic encryption**. See [`SECURITY.md`](SECURITY.md) for deployment recommendations.
+
+---
+
+## Open-Core & Commercial Licensing
+
+- **Open Core (`AGPL-3.0-or-later`, this repo)**: Single-source CUDA & AMD ROCm/HIP 0-LUT `__popc` engine, keyed `Rand-Sign H_128` + legacy `F2-Chirp`, progressive 2-bit/4-bit Max-Lloyd rerank, pure-PyTorch CPU reference, and reproducible benchmarks.
+- **WarpVec Enterprise ([Commercial License](COMMERCIAL_LICENSE.md))**: AGPL-free rights, billion-scale (`1B–10B`) sharded NVMe `io_uring` engine, AVX-512 `VPOPCNTDQ` CPU & domestic AI accelerator native backends (Hygon DCU, Huawei Ascend, MetaX, Iluvatar, Moore Threads), and Milvus / Qdrant / pgvector connectors.
+- **Contact**: [founder@lishudijun.com](mailto:founder@lishudijun.com) · WeChat: `MG31t96` · Sister Project: [Lishu-Technologies/WarpBit](https://github.com/Lishu-Technologies/WarpBit)

@@ -1,8 +1,9 @@
 {
-  "title": "WarpVec v2.0: Zero-Codebook, Training-Free Encrypted GPU Vector Retrieval Engine",
-  "description": "Zero-codebook (0 B LUT), training-free CUDA bit-plane vector retrieval engine with involutory F2-Chirp orthogonal transforms and native tenant-keyed encrypted cloud RAG.",
+  "title": "WarpVec v2.1: Zero-Codebook, 0-LUT Hardware Bit-Op RaBitQ-Style GPU Vector Engine (CUDA & ROCm/HIP)",
+  "description": "Open-core single-source NVIDIA CUDA and AMD ROCm/HIP zero-codebook, training-free RaBitQ-style GPU vector engine featuring single-pass keyed Rand-Sign H_128 full-support orthogonal whitening, streaming cone-centering, 0-LUT __popc 1-bit scanning, and progressive 4-bit Max-Lloyd re-ranking.",
   "upload_type": "software",
-  "license": "agpl-3.0-only",
+  "version": "2.1.0",
+  "license": "agpl-3.0-or-later",
   "creators": [
     {
       "name": "Li, Shu",
@@ -11,12 +12,13 @@
   ],
   "keywords": [
     "vector search",
-    "encrypted RAG",
-    "zero-LUT",
+    "RaBitQ",
+    "randomized Hadamard",
     "CUDA",
-    "bit-plane popcount",
-    "F2-Chirp",
-    "ANN"
+    "ROCm",
+    "HIP",
+    "RAG",
+    "quantization"
   ],
   "related_identifiers": [
     {
@@ -25,8 +27,8 @@
       "scheme": "url"
     },
     {
-      "identifier": "https://github.lishudijun.com/",
-      "relation": "isDocumentedBy",
+      "identifier": "https://github.com/Lishu-Technologies/WarpBit",
+      "relation": "isSupplementTo",
       "scheme": "url"
     }
   ]
